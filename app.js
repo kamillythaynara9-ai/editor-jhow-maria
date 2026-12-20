@@ -83,6 +83,16 @@ function fromMontage() {
   if (!MONT) return null; const have = MONT.clips.filter(m => files.has(m.file)).length; if (have < MONT.clips.length * .6) return null;
   return MONT.clips.map(m => { const c = newClip(m.file, (files.get(m.file) || {}).dur || 5); if (m.vol != null) c.vol = m.vol; if (m.la) c.la = { ...m.la }; return c; });
 }
+async function autoLoad() {  // no site (Vercel) o filme já vem junto: clipes 720p na pasta clipes/
+  let L = null; try { const r = await fetch('clipes/lista.json', { cache: 'no-cache' }); if (r.ok) L = await r.json(); } catch (_) {}
+  if (!L || !Array.isArray(L.arquivos)) return false;
+  $('emptyNote').textContent = 'Carregando o filme…';
+  for (const x of L.arquivos) if (!files.has(x.n)) files.set(x.n, { url: 'clipes/' + encodeURIComponent(x.n), dur: x.d, kind: x.k || 'v', thumb: x.t || null, web: true });
+  for (const x of L.arquivos) if (x.k === 'a') { try { const r = await fetch('clipes/' + encodeURIComponent(x.n)); if (r.ok) files.get(x.n).url = URL.createObjectURL(await r.blob()); } catch (_) {} }  // áudio inteiro na memória: pular para qualquer ponto funciona em todo celular
+  if (!P.clips.length) P.clips = fromMontage() || [];
+  $('empty').style.display = 'none'; commit(); setScroll(); seek(T);
+  return true;
+}
 async function thumbs() {
   const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true;
   const c = document.createElement('canvas'); c.width = 96; c.height = 54; const x = c.getContext('2d');
@@ -244,7 +254,7 @@ function syncAudio() {
 function locate(t) { for (let i = 0; i < P.clips.length; i++) if (t < starts[i] + cdur(P.clips[i])) return [i, t - starts[i]]; const n = P.clips.length - 1; return [Math.max(0, n), n >= 0 ? cdur(P.clips[n]) - .04 : 0]; }
 async function loadEl(el, c, srcT) {
   const e = files.get(c.file); if (!e) return false;
-  if (el._f !== c.file) { el.src = e.url; el._f = c.file; if (!await once(el, 'loadeddata', 8000)) return false; }
+  if (el._u !== e.url) { el.src = e.url; el._u = e.url; el._f = c.file; if (!await once(el, 'loadeddata', 12000)) return false; }
   el.currentTime = clamp(srcT, 0, Math.max(0, (e.dur || 1e9) - .03)); await once(el, 'seeked', 4000); return true;
 }
 let seekBusy = false, seekWant = null;
@@ -283,7 +293,7 @@ function tick() {
   if (playing && !advancing) { const c = P.clips[idx], el = V[cur];
     if (c) { T = starts[idx] + Math.max(0, (el.currentTime - c.in) / c.speed);
       if (el.currentTime >= c.out - .03 || el.ended) advance();
-      else if (prepIdx !== idx + 1 && (c.out - el.currentTime) / c.speed < 1.5) prepare(idx + 1); }
+      else if (prepIdx !== idx + 1 && (c.out - el.currentTime) / c.speed < 3) prepare(idx + 1); }
     syncAudio(); dirty = true; setScroll(); ui(); }
   if (dirty) { dirty = playing; draw(); }
   requestAnimationFrame(tick);
@@ -464,6 +474,7 @@ function refreshSheet() {
     case 'projeto': t = 'Projeto';
       h = `<div class="btns"><button class="pri" data-b="openDir">Abrir pasta de clipes</button><button data-b="openFiles">Escolher arquivos</button></div>
         <div class="btns"><button data-b="saveProj">Salvar projeto</button><button data-b="openProj">Abrir projeto</button></div>
+        ${[...files.values()].some(f => f.web) ? '<p class="note">O filme já abre sozinho neste site, em qualidade HD (720p). Para exportar em Full HD no computador, abra a pasta com os clipes originais: o editor troca pelos arquivos de melhor qualidade, sem mudar a edição.</p>' : ''}
         <p class="note">A edição fica guardada sozinha neste aparelho. Para continuar em outro (celular ↔ computador), salve o projeto, abra-o lá e abra a pasta de clipes daquele aparelho: os nomes dos arquivos são os mesmos.</p>
         <p class="note">${P.clips.length} cenas · ${fmt(total)} · ${P.texts.length} textos · ${P.audio.length} músicas · ${P.clips.filter(c => !files.has(c.file)).length} cenas sem arquivo aberto</p>
         ${MONT ? `<div class="btns"><button data-b="mont">${montArm ? 'Toque de novo: troca a edição atual' : 'Carregar a montagem do filme (com as vozes)'}</button></div>` : ''}
@@ -792,6 +803,7 @@ function boot(d) {
   try { ['italic 40px Cardo', '600 40px Inter', '40px "Great Vibes"'].forEach(f => document.fonts.load(f).then(() => { dirty = true; })); } catch (_) {}
   layout(); renderTL(); toolbar(); ui(); if (isDesk()) refreshSheet();
   requestAnimationFrame(tick);
+  autoLoad();
 }
 window.__jmDebug = () => ({ T, idx, file: P.clips[idx] && P.clips[idx].file, src: V[cur].currentTime, la: P.clips[idx] && P.clips[idx].la, voz: [...voz].map(([n, o]) => [n, o.el.currentTime, o.el.paused]), n: P.clips.length });
 window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
