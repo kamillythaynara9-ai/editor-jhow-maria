@@ -213,6 +213,7 @@ function ensureAudio() {
     s.connect(hp); hp.connect(pk); pk.connect(cp); cp.connect(g); g.connect(master); return { hp, pk, cp, g }; });
 }
 function vozFor(name) {
+  if (!files.has(name)) { const alt = /\.mp3$/i.test(name) ? name.replace(/\.mp3$/i, '.m4a') : name.replace(/\.m4a$/i, '.mp3'); if (files.has(alt)) name = alt; }
   const e = files.get(name); if (!e) return null; let o = voz.get(name);
   if (!o || o.url !== e.url) { if (o) o.el.pause(); const el = new Audio(e.url); el.preload = 'auto'; o = { el, url: e.url, g: null }; voz.set(name, o); }
   if (ac && !o.g) { const s = ac.createMediaElementSource(o.el); o.g = ac.createGain(); o.g.gain.value = 0; s.connect(o.g); o.g.connect(master); }
@@ -319,7 +320,7 @@ function renderTL() {
   $('trV').innerHTML = P.clips.map((c, i) => { const e = files.get(c.file), w = Math.max(4, cdur(c) * pps - 2);
     return `<div class="it vc${w < 60 ? ' nar' : ''}${e ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" data-f="${esc(c.file)}" style="left:${p + starts[i] * pps}px;width:${w}px;${e && e.thumb ? `background-image:url(${e.thumb})` : ''}">${c.tr && c.tr.t !== 'corte' && i ? '<i class="tr"></i>' : ''}<b class="hd l"></b><span>${i + 1}${c.speed !== 1 ? ' · ' + c.speed + 'x' : ''}${c.stab && c.stab.on ? ' · estab.' : ''}</span><b class="hd r"></b></div>`; }).join('');
   $('trT').innerHTML = P.texts.map(t => `<div class="it tx${S('t', t)}" data-k="t" data-id="${t.id}" style="left:${p + t.start * pps}px;width:${Math.max(8, t.dur * pps)}px"><b class="hd l"></b><span>${esc(t.text)}</span><b class="hd r"></b></div>`).join('');
-  $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${files.has(c.la.f) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>voz${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
+  $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${(files.has(c.la.f) || files.has(c.la.f.replace(/\.mp3$/i, '.m4a'))) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>voz${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
   $('trA').innerHTML = P.audio.map(m => `<div class="it au${files.has(m.file) ? '' : ' miss'}${S('a', m)}" data-k="a" data-id="${m.id}" style="left:${p + m.start * pps}px;width:${Math.max(8, (m.out - m.in) * pps)}px"><b class="hd l"></b><span>♪ ${esc(m.file)}</span><b class="hd r"></b></div>`).join('');
   setScroll();
 }
@@ -541,7 +542,7 @@ $('shB').addEventListener('click', e => {
       resetArm = false; snap(); P = { v: 2, clips: [...files.entries()].filter(([, e]) => e.kind === 'v').sort((a, b) => a[0].localeCompare(b[0], 'pt', { numeric: true })).map(([n, e]) => newClip(n, e.dur)), audio: [], texts: [] }; sel = null; after(); toolbar(); break;
     case 'mont': { if (!montArm) { montArm = true; refreshSheet(); setTimeout(() => { montArm = false; }, 4000); break; }
       montArm = false; const m = fromMontage(); if (!m) { toast('Abra primeiro a pasta de clipes da versão cinematográfica.'); break; }
-      snap(); P = { v: 2, clips: m, audio: P.audio, texts: P.texts }; sel = null; after(); toolbar(); toast('Montagem carregada.' + (files.has('000 vozes da cerimonia.m4a') ? '' : ' Falta abrir o arquivo 000 vozes da cerimonia.m4a.')); break; }
+      snap(); P = { v: 2, clips: m, audio: P.audio, texts: P.texts }; sel = null; after(); toolbar(); toast('Montagem carregada.' + (files.has('000 vozes da cerimonia.mp3') || files.has('000 vozes da cerimonia.m4a') ? '' : ' Falta abrir o arquivo 000 vozes da cerimonia.mp3.')); break; }
     case 'ask': askClaude(); break; case 'stopAsk': askCtl?.abort(); break;
     case 'undoAsk': undo(); break;
     case 'expGo': startExport(); break; case 'expStop': exp.cancel = true; pause(); endExport(); break;
