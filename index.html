@@ -27,7 +27,8 @@ svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 <style>
 #app{height:100dvh;display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;padding-bottom:env(safe-area-inset-bottom)}
 .top{display:flex;align-items:center;gap:6px;padding:6px 10px}
-.top h1{font:italic 400 21px/1.05 Cardo,Georgia,serif;margin:0 auto 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top h1{font:italic 400 21px/1.05 Cardo,Georgia,serif;margin:0 0 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.savest{margin-right:auto;font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:6px}
 .ib{min-width:44px;padding:8px;display:inline-grid;place-items:center;background:none;border:0}
 .ib:hover{color:var(--acc2)}
 .stage{position:relative;background:#000;aspect-ratio:16/9;width:100%;max-height:42dvh;margin:0 auto}
@@ -46,6 +47,7 @@ svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 <div id="app">
   <div class="top">
     <h1>Jhow &amp; Maria</h1>
+    <span class="savest" id="saveSt" aria-live="polite"></span>
     <button class="ib" id="bUndo" aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button class="ib" id="bRedo" aria-label="Refazer" title="Refazer (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button class="ib" id="bProj" aria-label="Projeto e arquivos" title="Projeto"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>

@@ -44,12 +44,14 @@ const newClip = (name, dur) => ({ id: id('c'), file: name, in: 0, out: dur, spee
 const cdur = c => Math.max(0.04, (c.out - c.in) / c.speed);
 const av = (c, k) => (c.adj[k] || 0) + ((FILT[c.flt.n] || FILT.nenhum)[1][k] || 0) * c.flt.a / 100;
 function layout() { starts = []; let s = 0; for (const c of P.clips) { starts.push(s); s += cdur(c); } total = s; }
-function persist() { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { if (!persist.w) { persist.w = 1; toast('Não deu para guardar a edição neste navegador. Use Projeto › Salvar projeto.'); } } }
-function snap() { hist.push(JSON.stringify(P)); if (hist.length > 80) hist.shift(); redo.length = 0; }
+let touched = false, persistT = 0;
+const persistSoon = () => { clearTimeout(persistT); persistT = setTimeout(persist, 400); };
+function persist() { if (touched) P.t = Date.now(); scheduleCloud(); try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { if (!persist.w) { persist.w = 1; toast('Não deu para guardar a edição neste navegador. Use Projeto › Salvar projeto.'); } } }
+function snap() { touched = true; hist.push(JSON.stringify(P)); if (hist.length > 80) hist.shift(); redo.length = 0; }
 function commit() { layout(); persist(); renderTL(); dirty = true; ui(); }
 function fixIds() { for (const x of [...P.clips, ...P.audio, ...P.texts]) { const n = +String(x.id).slice(1); if (n >= nid) nid = n + 1; } }
 function load(j) {
-  P = { v: 2, clips: (j.clips || []).map(c => Object.assign(newClip(c.file, c.out), c, { adj: c.adj || {}, flt: c.flt || { n: 'nenhum', a: 100 }, tr: c.tr || { t: 'corte', d: .6 } })), audio: j.audio || [], texts: j.texts || [] };
+  P = { v: 2, clips: (j.clips || []).map(c => Object.assign(newClip(c.file, c.out), c, { adj: c.adj || {}, flt: c.flt || { n: 'nenhum', a: 100 }, tr: c.tr || { t: 'corte', d: .6 } })), audio: j.audio || [], texts: j.texts || [], media: j.media || {}, t: j.t || 0 };
   fixIds();
 }
 function undo() { if (!hist.length) return; redo.push(JSON.stringify(P)); load(JSON.parse(hist.pop())); after(); }
@@ -126,8 +128,8 @@ async function addMedia(list) {
   toast('Adicionando ' + list.length + ' arquivo(s)…');
   const made = [];
   for (const f of list) {
-    if (isImageFile(f)) { await regImage(f.name, f); keep(f.name, f, 'i', 3600); const c = newClip(f.name, 3); c.kind = 'i'; made.push(c); }
-    else { await regVideo(f.name, f); const e = files.get(f.name); keep(f.name, f, 'v', e.dur); made.push(newClip(f.name, e.dur)); }
+    if (isImageFile(f)) { await regImage(f.name, f); keep(f.name, f, 'i', 3600); cloudMedia(f.name, f, 'i', 3600); const c = newClip(f.name, 3); c.kind = 'i'; made.push(c); }
+    else { await regVideo(f.name, f); const e = files.get(f.name); keep(f.name, f, 'v', e.dur); cloudMedia(f.name, f, 'v', e.dur); made.push(newClip(f.name, e.dur)); }
   }
   snap(); const at = insertAt(); P.clips.splice(at, 0, ...made);
   $('empty').style.display = 'none'; sel = { k: 'c', id: made[0].id }; commit(); toolbar(); closeSheet(); layout(); seek(starts[at] + .01); thumbs();
@@ -139,7 +141,7 @@ async function freezeFrame() {
   const el = V[cur]; if (el.readyState < 2) { toast('Espere a imagem carregar e tente de novo.'); return; }
   const cn = document.createElement('canvas'); cn.width = el.videoWidth; cn.height = el.videoHeight; cn.getContext('2d').drawImage(el, 0, 0);
   const blob = await new Promise(r => cn.toBlob(r, 'image/jpeg', .92)); const name = 'quadro ' + Date.now() + '.jpg';
-  await regImage(name, blob); keep(name, blob, 'i', 3600);
+  await regImage(name, blob); keep(name, blob, 'i', 3600); cloudMedia(name, blob, 'i', 3600);
   snap(); const q = newClip(name, 2); q.kind = 'i'; q.adj = { ...c.adj }; q.flt = { ...c.flt }; q.zoom = c.zoom; q.px = c.px; q.py = c.py; q.vol = 0;
   let at = i + 1;
   if (l > .1 && l < cdur(c) - .1) { const s = c.in + l * c.speed, n = JSON.parse(JSON.stringify(c)); n.id = id('c'); n.in = s; n.tr = { t: 'corte', d: .6 }; c.out = s; c.fo = 0; P.clips.splice(i + 1, 0, n); }
@@ -152,11 +154,52 @@ async function restoreKept() {
     if (v.kind === 'i') await regImage(name, v.blob); else if (v.kind === 'a') { files.set(name, { url: URL.createObjectURL(v.blob), dur: v.dur || 60, kind: 'a' }); } else files.set(name, { url: URL.createObjectURL(v.blob), dur: v.dur || 5, kind: 'v' }); }
   if (all.length) { commit(); dirty = true; }
 }
+/* ---------- salvamento automático na nuvem (no Claude: banco do artefato + arquivos enviados) ---------- */
+const cloud = { ref: null, assets: null, ready: false, busy: false, again: false, timer: 0 };
+function setSave(t) { const el = $('saveSt'); if (el) el.textContent = t; }
+async function initCloud() {
+  if (!window.claude) { setSave('Salvo neste aparelho'); return; }
+  setSave('Conectando…');
+  try {
+    const [db, us] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    if (!db || !us) { setSave('Salvo neste aparelho'); return; }
+    cloud.assets = await Promise.resolve(window.claude.use('assets')).catch(() => null);
+    const uid = await us.id(); cloud.ref = db.doc('data/users/' + uid + '/projeto');
+    const snapD = await Promise.race([cloud.ref.get(), new Promise((_, r) => setTimeout(() => r(new Error('tempo')), 10000))]);
+    let remoteT = 0;
+    if (snapD.exists) { const d = snapD.data() || {}; remoteT = d.t || 0; let j = null; try { j = JSON.parse(d.json); } catch (_) {}
+      if (j && Array.isArray(j.clips) && j.clips.length && remoteT > (P.t || 0)) { load(j); pause(); layout(); renderTL(); toolbar(); refreshSheet(); seek(Math.min(T, total)); try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (_) {} } }
+    else if (snapD.metadata && snapD.metadata.fromCache) { setSave('Salvo neste aparelho'); return; }  // não sabemos o que há online: não sobrescrever
+    cloud.ready = true; await restoreCloudMedia();
+    if ((P.t || 0) > remoteT && P.clips.length) saveCloud(); else setSave('Salvo');
+  } catch (e) { setSave('Salvo neste aparelho'); }
+}
+function scheduleCloud(ms = 1200) { if (!cloud.ref || !cloud.ready) return; setSave('Salvando…'); clearTimeout(cloud.timer); cloud.timer = setTimeout(saveCloud, ms); }
+async function saveCloud() {
+  if (!cloud.ready) return; if (cloud.busy) { cloud.again = true; return; } cloud.busy = true; clearTimeout(cloud.timer);
+  try { await cloud.ref.set({ json: JSON.stringify(P), t: P.t || Date.now() }); setSave('Salvo'); }
+  catch (e) { setSave('Salvo neste aparelho (sem internet?)'); }
+  cloud.busy = false; if (cloud.again) { cloud.again = false; saveCloud(); }
+}
+async function cloudMedia(name, blob, kind, dur) {
+  if (!cloud.assets || !cloud.ready) return;
+  if (blob.size > 32 * 1048576) { toast('Esse arquivo é grande (mais de 32 MB): ficou guardado só neste aparelho.', 5000); return; }
+  try { const a = await cloud.assets.upload(blob); P.media = P.media || {}; P.media[name] = { id: a.id, kind, dur }; persist(); }
+  catch (e) { toast('Não deu para guardar esse arquivo online; ele ficou guardado neste aparelho.', 5000); }
+}
+async function restoreCloudMedia() {
+  for (const [name, m] of Object.entries(P.media || {})) { if (files.has(name) || !m || !m.id) continue; const url = '/_blob/' + m.id;
+    if (m.kind === 'i') { const img = new Image(); img.src = url; await img.decode().catch(() => {}); files.set(name, { url, dur: 3600, kind: 'i', img }); }
+    else files.set(name, { url, dur: m.dur || 5, kind: m.kind || 'v' }); }
+  renderTL(); dirty = true;
+}
+addEventListener('pagehide', () => { persist(); if (cloud.ready) saveCloud(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); if (cloud.ready) saveCloud(); } });
 async function addMusic(list) {
   ensureAudio();
   for (const f of list) {
     const url = URL.createObjectURL(f), a = new Audio(); a.preload = 'metadata'; a.src = url; await once(a, 'loadedmetadata', 8000);
-    files.set(f.name, { url, dur: a.duration || 60, kind: 'a' }); keep(f.name, f, 'a', a.duration || 60);
+    files.set(f.name, { url, dur: a.duration || 60, kind: 'a' }); keep(f.name, f, 'a', a.duration || 60); cloudMedia(f.name, f, 'a', a.duration || 60);
     if (!P.audio.some(m => m.file === f.name)) { snap(); const m = { id: id('a'), file: f.name, start: +T.toFixed(2), in: 0, out: a.duration || 60, vol: 80, fi: 1, fo: 2, duck: true }; P.audio.push(m); sel = { k: 'a', id: m.id }; }
   }
   commit(); toolbar(); openPanel('som');
@@ -569,8 +612,8 @@ $('shB').addEventListener('input', e => {
     else if (k === 'lav') o.la.v = v;
     else o[k] = v;
     if (k === 'speed' && sel.k === 'c') { if (P.clips[idx] === o) V[cur].playbackRate = v; const vd = $('vdur'); if (vd) vd.textContent = cdur(o).toFixed(1) + ' s'; }
-    layout(); dirty = true; renderSoon(); return; }
-  if (el.dataset.tx && o) { o.text = el.value; dirty = true; renderSoon(); }
+    layout(); dirty = true; renderSoon(); persistSoon(); return; }
+  if (el.dataset.tx && o) { o.text = el.value; dirty = true; renderSoon(); persistSoon(); }
 });
 $('shB').addEventListener('change', e => { editing = false; if (e.target.dataset.ck) { const o = findSel(); if (!o) return; snap(); o[e.target.dataset.ck] = e.target.checked; } commit(); });
 let rsf = 0; const renderSoon = () => { cancelAnimationFrame(rsf); rsf = requestAnimationFrame(() => { renderTL(); ui(); }); };
@@ -874,7 +917,7 @@ function boot(d) {
   try { ['italic 40px Cardo', '600 40px Inter', '40px "Great Vibes"'].forEach(f => document.fonts.load(f).then(() => { dirty = true; })); } catch (_) {}
   layout(); renderTL(); toolbar(); ui(); if (isDesk()) refreshSheet();
   requestAnimationFrame(tick);
-  (async () => { await autoLoad(); await restoreKept(); const miss = P.clips.filter(c => !files.has(c.file)).length + P.audio.filter(m => !files.has(m.file)).length;
+  (async () => { await autoLoad(); await restoreKept(); await initCloud(); const miss = P.clips.filter(c => !files.has(c.file)).length + P.audio.filter(m => !files.has(m.file)).length;
     if (miss && files.size) toast(miss + ' item(ns) sem arquivo neste aparelho. Use Adicionar ou Projeto › Escolher arquivos.', 6000); })();
 }
 window.__jmDebug = () => ({ T, idx, file: P.clips[idx] && P.clips[idx].file, src: V[cur].currentTime, la: P.clips[idx] && P.clips[idx].la, voz: [...voz].map(([n, o]) => [n, o.el.currentTime, o.el.paused]), n: P.clips.length });
