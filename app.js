@@ -16,6 +16,7 @@ const CH = [[1, 'Abertura'], [7, 'Preparação'], [21, 'O noivo'], [32, 'O vesti
 const fnum = n => parseInt(String(n), 10) || 0;
 const chapterOf = name => { const n = fnum(name); let c = CH[0][1]; for (const [s, t] of CH) if (n >= s) c = t; return c; };
 const isSpeech = name => { const n = fnum(name); return n >= 114 && n <= 157; };
+const MONT = window.JM_MONT || null;
 
 /* ---------- ajustes e filtros ---------- */
 const ADJ = [['exp', 'Exposição', -100, 100], ['con', 'Contraste', -100, 100], ['sat', 'Saturação', -100, 100], ['temp', 'Temperatura', -100, 100], ['tint', 'Tom', -100, 100],
@@ -59,8 +60,11 @@ window.claude?.hot?.snapshot?.(() => P);
 /* ---------- arquivos ---------- */
 const natural = (a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true });
 async function addVideos(list) {
+  list = [...list];  // a lista do navegador é esvaziada logo depois
+  const auds = [...list].filter(f => /^audio\//.test(f.type) || /\.(m4a|mp3|wav|aac)$/i.test(f.name));
+  for (const f of auds) { const o = files.get(f.name); if (o) URL.revokeObjectURL(o.url); const url = URL.createObjectURL(f), a = new Audio(); a.preload = 'metadata'; a.src = url; await once(a, 'loadedmetadata', 8000); files.set(f.name, { url, dur: a.duration || 0, kind: 'a' }); }
   const vids = [...list].filter(f => /^video\//.test(f.type) || /\.(mp4|mov|webm|m4v)$/i.test(f.name)).sort(natural);
-  if (!vids.length) { toast('Nenhum vídeo nessa seleção.'); return; }
+  if (!vids.length) { if (auds.length) { commit(); toast(auds.length + ' áudio(s) aberto(s).'); } else toast('Nenhum vídeo nessa seleção.'); return; }
   $('emptyNote').textContent = 'Lendo ' + vids.length + ' clipes…';
   for (const f of vids) { const o = files.get(f.name); if (o) URL.revokeObjectURL(o.url); files.set(f.name, { url: URL.createObjectURL(f), dur: 0, kind: 'v' }); }
   const q = vids.slice(); let done = 0;
@@ -68,12 +72,16 @@ async function addVideos(list) {
     while (q.length) { const f = q.shift(), e = files.get(f.name); v.src = e.url; await once(v, 'loadedmetadata', 8000); e.dur = isFinite(v.duration) ? v.duration : 0;
       if (++done % 12 === 0) $('emptyNote').textContent = `Lendo clipes… ${done}/${vids.length}`; } };
   await Promise.all([work(), work(), work(), work()]);
-  if (!P.clips.length) { snap(); P.clips = vids.map(f => newClip(f.name, files.get(f.name).dur)); }
+  if (!P.clips.length) { snap(); P.clips = fromMontage() || vids.map(f => newClip(f.name, files.get(f.name).dur)); }
   else for (const c of P.clips) { const e = files.get(c.file); if (e && e.dur && c.out > e.dur + .01) c.out = e.dur; }
   $('empty').style.display = 'none';
   commit(); setScroll(); seek(T); thumbs();
   const miss = P.clips.filter(c => !files.has(c.file)).length;
   toast(miss ? `${vids.length} clipes abertos. ${miss} cenas não encontradas (listradas de vermelho).` : `${vids.length} clipes abertos.`);
+}
+function fromMontage() {
+  if (!MONT) return null; const have = MONT.clips.filter(m => files.has(m.file)).length; if (have < MONT.clips.length * .6) return null;
+  return MONT.clips.map(m => { const c = newClip(m.file, (files.get(m.file) || {}).dur || 5); if (m.vol != null) c.vol = m.vol; if (m.la) c.la = { ...m.la }; return c; });
 }
 async function thumbs() {
   const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true;
@@ -185,7 +193,7 @@ function drawText(t, W, H) {
 }
 
 /* ---------- áudio ---------- */
-let ac = null, master, monitor, VA = [], musEl = new Map(), recDest = null;
+let ac = null, master, monitor, VA = [], musEl = new Map(), recDest = null, voz = new Map();
 function ensureAudio() {
   if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
   try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
@@ -193,6 +201,12 @@ function ensureAudio() {
   VA = V.map(v => { const s = ac.createMediaElementSource(v), hp = ac.createBiquadFilter(), pk = ac.createBiquadFilter(), cp = ac.createDynamicsCompressor(), g = ac.createGain();
     hp.type = 'highpass'; hp.frequency.value = 10; pk.type = 'peaking'; pk.frequency.value = 3000; pk.Q.value = 1; pk.gain.value = 0; cp.threshold.value = 0; cp.ratio.value = 1; g.gain.value = 0;
     s.connect(hp); hp.connect(pk); pk.connect(cp); cp.connect(g); g.connect(master); return { hp, pk, cp, g }; });
+}
+function vozFor(name) {
+  const e = files.get(name); if (!e) return null; let o = voz.get(name);
+  if (!o || o.url !== e.url) { if (o) o.el.pause(); const el = new Audio(e.url); el.preload = 'auto'; o = { el, url: e.url, g: null }; voz.set(name, o); }
+  if (ac && !o.g) { const s = ac.createMediaElementSource(o.el); o.g = ac.createGain(); o.g.gain.value = 0; s.connect(o.g); o.g.connect(master); }
+  return o;
 }
 function musFor(m) {
   let o = musEl.get(m.id); const e = files.get(m.file); if (!e) return null;
@@ -210,7 +224,15 @@ function syncAudio() {
       n.hp.frequency.value = c.voice ? 90 : 10; n.pk.gain.value = c.voice ? 4 : 0; n.cp.threshold.value = c.voice ? -26 : 0; n.cp.ratio.value = c.voice ? 3 : 1;
     } else n.g.gain.value = 0;
   }
-  const speech = c && !c.mute && c.vol > 0 && isSpeech(c.file);
+  const want = c && c.la && playing ? c.la : null;
+  for (const [name, o] of voz) if (!want || want.f !== name) { if (!o.el.paused) o.el.pause(); }
+  if (want) { const o = vozFor(want.f); if (o) { const el = V[cur], pos = want.a0 + (el.currentTime - want.s0) / (want.k || 1);
+    const dft = pos - o.el.currentTime;
+    if (o.el.paused) { o.el.currentTime = Math.max(0, pos); o.el.playbackRate = 1; o.el.play().catch(() => {}); }
+    else if (Math.abs(dft) > .25) { o.el.currentTime = Math.max(0, pos); o.el.playbackRate = 1; }
+    else o.el.playbackRate = 1 + clamp(dft * .8, -.06, .06);  // corrige aos poucos, sem pulo no som
+    if (o.g) { const lt = T - starts[idx], [mb, fa] = transAt(idx, lt); o.g.gain.value = (want.v / 100) * (1 - fa); } } }
+  const speech = c && ((c.la && c.la.v > 0) || (!c.mute && c.vol > 0 && isSpeech(c.file)));
   for (const m of P.audio) { const o = musFor(m); if (!o) continue; const len = m.out - m.in, lt = T - m.start, on = playing && lt >= 0 && lt < len;
     if (on) { const want = m.in + lt; if (o.el.paused) { o.el.currentTime = want; o.el.play().catch(() => {}); } else if (Math.abs(o.el.currentTime - want) > .35) o.el.currentTime = want;
       if (o.g) { const tgt = (m.vol / 100) * clamp(fade(lt, len, m.fi, m.fo), 0, 1) * (m.duck && speech ? .25 : 1); o.g.gain.setTargetAtTime(tgt, ac.currentTime, .08); } }
@@ -245,7 +267,7 @@ async function play() {
   playing = true; try { await el.play(); } catch (e) { playing = false; toast('Toque em play de novo para liberar o som.'); }
   ui();
 }
-function pause() { playing = false; V.forEach(v => v.pause()); for (const o of musEl.values()) o.el.pause(); syncAudio(); ui(); }
+function pause() { playing = false; V.forEach(v => v.pause()); for (const o of musEl.values()) o.el.pause(); for (const o of voz.values()) o.el.pause(); syncAudio(); ui(); }
 async function prepare(n) { prepIdx = n; const c = P.clips[n]; if (!c) return; if (!await loadEl(V[1 - cur], c, c.in)) prepIdx = -1; }
 async function advance() {
   if (advancing) return; advancing = true;
@@ -287,6 +309,7 @@ function renderTL() {
   $('trV').innerHTML = P.clips.map((c, i) => { const e = files.get(c.file), w = Math.max(4, cdur(c) * pps - 2);
     return `<div class="it vc${w < 60 ? ' nar' : ''}${e ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" data-f="${esc(c.file)}" style="left:${p + starts[i] * pps}px;width:${w}px;${e && e.thumb ? `background-image:url(${e.thumb})` : ''}">${c.tr && c.tr.t !== 'corte' && i ? '<i class="tr"></i>' : ''}<b class="hd l"></b><span>${i + 1}${c.speed !== 1 ? ' · ' + c.speed + 'x' : ''}${c.stab && c.stab.on ? ' · estab.' : ''}</span><b class="hd r"></b></div>`; }).join('');
   $('trT').innerHTML = P.texts.map(t => `<div class="it tx${S('t', t)}" data-k="t" data-id="${t.id}" style="left:${p + t.start * pps}px;width:${Math.max(8, t.dur * pps)}px"><b class="hd l"></b><span>${esc(t.text)}</span><b class="hd r"></b></div>`).join('');
+  $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${files.has(c.la.f) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>voz${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
   $('trA').innerHTML = P.audio.map(m => `<div class="it au${files.has(m.file) ? '' : ' miss'}${S('a', m)}" data-k="a" data-id="${m.id}" style="left:${p + m.start * pps}px;width:${Math.max(8, (m.out - m.in) * pps)}px"><b class="hd l"></b><span>♪ ${esc(m.file)}</span><b class="hd r"></b></div>`).join('');
   setScroll();
 }
@@ -418,7 +441,7 @@ function refreshSheet() {
     case 'velocidade': if (!need('c')) break; t = 'Velocidade';
       h = chips('speed', [[.25, '0,25x'], [.5, '0,5x'], [.75, '0,75x'], [1, '1x'], [1.25, '1,25x'], [1.5, '1,5x'], [2, '2x']], o.speed) + sl('speed', 'Velocidade', .25, 2, .05, o.speed, 'x') + `<p class="note">Abaixo de 1x fica em câmera lenta. Duração na tela: <b id="vdur">${cdur(o).toFixed(1)} s</b>.</p>`; break;
     case 'som': if (!o) { t = 'Volume'; h = '<p class="note">Selecione uma cena ou música.</p>'; break; }
-      if (sel.k === 'c') { t = 'Som da cena'; h = sl('vol', 'Volume', 0, 200, 1, o.vol, '%') + `<label class="ck"><input type="checkbox" data-ck="mute" ${o.mute ? 'checked' : ''}> Sem som nesta cena</label><label class="ck"><input type="checkbox" data-ck="voice" ${o.voice ? 'checked' : ''}> Voz mais clara (tira o grave e destaca a fala)</label><div class="btns"><button data-b="volTodas">Usar este volume em todas</button></div>`; }
+      if (sel.k === 'c') { t = 'Som da cena'; h = (o.la ? sl('lav', 'Voz da cerimônia', 0, 200, 1, o.la.v, '%') + `<p class="note">A voz fica presa a esta cena: se você cortar, dividir ou mudar a cena de lugar, ela vai junto e continua no tempo certo.</p>` : '') + sl('vol', o.la ? 'Som original' : 'Volume', 0, 200, 1, o.vol, '%') + `<label class="ck"><input type="checkbox" data-ck="mute" ${o.mute ? 'checked' : ''}> Sem som nesta cena</label><label class="ck"><input type="checkbox" data-ck="voice" ${o.voice ? 'checked' : ''}> Voz mais clara (tira o grave e destaca a fala)</label><div class="btns"><button data-b="volTodas">Usar este volume em todas</button></div>`; }
       else if (sel.k === 'a') { t = 'Música'; h = `<p class="note">${esc(o.file)}</p>` + sl('vol', 'Volume', 0, 150, 1, o.vol, '%') + sl('start', 'Começa em', 0, Math.max(10, total), .1, o.start, 's') + sl('fi', 'Fade entrada', 0, 8, .1, o.fi, 's') + sl('fo', 'Fade saída', 0, 8, .1, o.fo, 's') +
         `<label class="ck"><input type="checkbox" data-ck="duck" ${o.duck ? 'checked' : ''}> Abaixar nas falas (cerimônia e votos)</label><div class="btns"><button data-b="mHere">Começar no cursor</button><button data-b="mEnd">Ir até o fim do filme</button></div>`; }
       else h = '<p class="note">Texto não tem som.</p>'; break;
@@ -443,6 +466,7 @@ function refreshSheet() {
         <div class="btns"><button data-b="saveProj">Salvar projeto</button><button data-b="openProj">Abrir projeto</button></div>
         <p class="note">A edição fica guardada sozinha neste aparelho. Para continuar em outro (celular ↔ computador), salve o projeto, abra-o lá e abra a pasta de clipes daquele aparelho: os nomes dos arquivos são os mesmos.</p>
         <p class="note">${P.clips.length} cenas · ${fmt(total)} · ${P.texts.length} textos · ${P.audio.length} músicas · ${P.clips.filter(c => !files.has(c.file)).length} cenas sem arquivo aberto</p>
+        ${MONT ? `<div class="btns"><button data-b="mont">${montArm ? 'Toque de novo: troca a edição atual' : 'Carregar a montagem do filme (com as vozes)'}</button></div>` : ''}
         <div class="btns"><button data-b="reset">${resetArm ? 'Toque de novo para confirmar' : 'Recomeçar do zero'}</button></div>
         <p class="note">Atalhos no computador: Espaço play/pausa · S dividir · Delete apagar · Ctrl+Z/Ctrl+Y · ← → 1 s (Shift: 1 quadro) · Ctrl+roda do mouse: zoom.</p>`; break;
     case 'exportar': t = 'Exportar'; h = exportHTML(); break;
@@ -451,7 +475,7 @@ function refreshSheet() {
   $('shT').textContent = t; B.innerHTML = h;
   B.querySelectorAll('canvas[data-prev]').forEach(previewFilter);
 }
-let resetArm = false;
+let resetArm = false, montArm = false;
 /* mudanças pelos controles */
 let editing = false;
 $('shB').addEventListener('input', e => {
@@ -464,6 +488,7 @@ $('shB').addEventListener('input', e => {
     else if (panel === 'ajustar') o.adj[k] = v;
     else if (k === 'trd') o.tr.d = v;
     else if (k === 'stz') o.stab.z = v / 100;
+    else if (k === 'lav') o.la.v = v;
     else o[k] = v;
     if (k === 'speed' && sel.k === 'c') { if (P.clips[idx] === o) V[cur].playbackRate = v; const vd = $('vdur'); if (vd) vd.textContent = cdur(o).toFixed(1) + ' s'; }
     layout(); dirty = true; renderSoon(); return; }
@@ -503,6 +528,9 @@ $('shB').addEventListener('click', e => {
     case 'openProj': $('inProj').click(); break;
     case 'reset': if (!resetArm) { resetArm = true; refreshSheet(); setTimeout(() => { resetArm = false; }, 4000); break; }
       resetArm = false; snap(); P = { v: 2, clips: [...files.entries()].filter(([, e]) => e.kind === 'v').sort((a, b) => a[0].localeCompare(b[0], 'pt', { numeric: true })).map(([n, e]) => newClip(n, e.dur)), audio: [], texts: [] }; sel = null; after(); toolbar(); break;
+    case 'mont': { if (!montArm) { montArm = true; refreshSheet(); setTimeout(() => { montArm = false; }, 4000); break; }
+      montArm = false; const m = fromMontage(); if (!m) { toast('Abra primeiro a pasta de clipes da versão cinematográfica.'); break; }
+      snap(); P = { v: 2, clips: m, audio: P.audio, texts: P.texts }; sel = null; after(); toolbar(); toast('Montagem carregada.' + (files.has('000 vozes da cerimonia.m4a') ? '' : ' Falta abrir o arquivo 000 vozes da cerimonia.m4a.')); break; }
     case 'ask': askClaude(); break; case 'stopAsk': askCtl?.abort(); break;
     case 'undoAsk': undo(); break;
     case 'expGo': startExport(); break; case 'expStop': exp.cancel = true; pause(); endExport(); break;
@@ -584,7 +612,7 @@ function claudeHTML() {
 }
 function summary() {
   return P.clips.map((c, i) => { const a = ADJ.map(([k]) => c.adj[k] ? `${k}=${c.adj[k]}` : '').filter(Boolean).join(' ');
-    return `${i + 1}|${chapterOf(c.file)}|${c.file}|${cdur(c).toFixed(1)}s|vel ${c.speed}|vol ${c.vol}${c.mute ? ' mudo' : ''}|filtro ${c.flt.n} ${c.flt.a}%${a ? '|' + a : ''}${c.tr.t !== 'corte' ? '|trans ' + c.tr.t : ''}${c.stab && c.stab.on ? '|estab' : ''}`; }).join('\n');
+    return `${i + 1}|${chapterOf(c.file)}|${c.file}|${cdur(c).toFixed(1)}s|vel ${c.speed}|vol ${c.vol}${c.mute ? ' mudo' : ''}|filtro ${c.flt.n} ${c.flt.a}%${a ? '|' + a : ''}${c.tr.t !== 'corte' ? '|trans ' + c.tr.t : ''}${c.stab && c.stab.on ? '|estab' : ''}${c.la ? '|voz ' + c.la.v + '%' : ''}`; }).join('\n');
 }
 function buildPrompt(msg, withImg) {
   const [i] = locate(T), s = sel && sel.k === 'c' ? P.clips.findIndex(c => c.id === sel.id) + 1 : null;
@@ -593,7 +621,7 @@ Ações possíveis (use só estas; "alvo" pode ser "selecionada", "todas", {"cap
 {"op":"ajustar","alvo":ALVO,"valores":{"exp":-100..100,"con":-100..100,"sat":-100..100,"temp":-100..100,"tint":-100..100,"hi":-100..100,"sh":-100..100,"lift":0..100,"vig":0..100,"sharp":0..100,"grain":0..100},"somar":true|false}
 {"op":"filtro","alvo":ALVO,"nome":"nenhum|cinema|suave|dourado|quente|frio|vivo|vintage|pb","intensidade":0..100}
 {"op":"velocidade","alvo":ALVO,"valor":0.25..2}
-{"op":"volume","alvo":ALVO,"valor":0..200,"mudo":true|false,"voz_clara":true|false}
+{"op":"volume","alvo":ALVO,"valor":0..200,"voz":0..200,"mudo":true|false,"voz_clara":true|false}  ("valor" = som original da cena; "voz" = voz da cerimônia ligada à cena)
 {"op":"aparar","cena":n,"tirar_inicio":segundos,"tirar_fim":segundos}
 {"op":"dividir","tempo":segundos_no_filme}
 {"op":"apagar","alvo":ALVO}
@@ -659,7 +687,7 @@ function applyActions(list) {
       case 'ajustar': tg.forEach(c => { for (const [k, v] of Object.entries(x.valores || {})) { const d = ADJ.find(a => a[0] === k); if (!d) continue; c.adj[k] = clamp((x.somar ? (c.adj[k] || 0) : 0) + +v, d[2], d[3]); } }); n++; break;
       case 'filtro': if (FILT[x.nome]) { tg.forEach(c => c.flt = { n: x.nome, a: clamp(+x.intensidade || 100, 0, 100) }); n++; } break;
       case 'velocidade': tg.forEach(c => c.speed = clamp(+x.valor, .25, 2)); n++; break;
-      case 'volume': tg.forEach(c => { if (x.valor != null) c.vol = clamp(+x.valor, 0, 200); if (x.mudo != null) c.mute = !!x.mudo; if (x.voz_clara != null) c.voice = !!x.voz_clara; }); n++; break;
+      case 'volume': tg.forEach(c => { if (x.valor != null) c.vol = clamp(+x.valor, 0, 200); if (x.mudo != null) c.mute = !!x.mudo; if (x.voz_clara != null) c.voice = !!x.voz_clara; if (x.voz != null && c.la) c.la.v = clamp(+x.voz, 0, 200); }); n++; break;
       case 'aparar': { const c = P.clips[x.cena - 1]; if (c) { c.in = clamp(c.in + (+x.tirar_inicio || 0) * c.speed, 0, c.out - .2); c.out = clamp(c.out - (+x.tirar_fim || 0) * c.speed, c.in + .2, c.out); n++; } break; }
       case 'dividir': layout(); T = clamp(+x.tempo, 0, total); split(); n++; break;
       case 'apagar': P.clips = P.clips.filter(c => !tg.includes(c)); n++; break;
@@ -765,5 +793,6 @@ function boot(d) {
   layout(); renderTL(); toolbar(); ui(); if (isDesk()) refreshSheet();
   requestAnimationFrame(tick);
 }
+window.__jmDebug = () => ({ T, idx, file: P.clips[idx] && P.clips[idx].file, src: V[cur].currentTime, la: P.clips[idx] && P.clips[idx].la, voz: [...voz].map(([n, o]) => [n, o.el.currentTime, o.el.paused]), n: P.clips.length });
 window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
 })();
