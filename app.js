@@ -27,7 +27,12 @@ const FILT = {
   quente: ['Quente', { temp: 30, sat: 6 }], frio: ['Frio', { temp: -30, tint: 4 }], vivo: ['Vivo', { sat: 30, con: 12 }],
   vintage: ['Vintage', { temp: 22, sat: -30, con: -14, lift: 14, grain: 40, vig: 25 }], pb: ['Preto e branco', { sat: -100, con: 14 }],
 };
-const TRANS = [['corte', 'Corte seco'], ['dissolver', 'Dissolver'], ['preto', 'Fade preto'], ['branco', 'Flash branco']];
+// transições (nome, modo do shader, direção). Modo 0: corte; -1/-2: fade de cor; >0: usa o último quadro da cena anterior.
+const TR = { corte: ['Nenhuma', 0], dissolver: ['Dissolver', 1], desfoque: ['Desfocar', 2], preto: ['Fade preto', -1], branco: ['Flash branco', -2],
+  deslizarE: ['Deslizar ←', 3, [1, 0]], deslizarD: ['Deslizar →', 3, [-1, 0]], deslizarC: ['Deslizar ↑', 3, [0, -1]], deslizarB: ['Deslizar ↓', 3, [0, 1]],
+  empurrarE: ['Empurrar ←', 4, [1, 0]], empurrarD: ['Empurrar →', 4, [-1, 0]], zoomIn: ['Zoom in', 5], zoomOut: ['Zoom out', 6], cortina: ['Cortina', 7],
+  circulo: ['Círculo', 8], girar: ['Girar', 9], glitch: ['Glitch', 10] };
+const TRANS = Object.entries(TR).map(([k, v]) => [k, v[0]]);
 const TFONT = { elegante: ['Elegante', 'italic 400 ', 'Cardo, Georgia, serif', 1], moderna: ['Moderna', '600 ', 'Inter, system-ui, sans-serif', .9], manuscrita: ['Manuscrita', '400 ', '"Great Vibes", cursive', 1.45] };
 
 /* ---------- estado ---------- */
@@ -215,26 +220,41 @@ let G = null;
 function initGL() {
   if (!gl) { toast('Este navegador não tem WebGL; os ajustes de cor ficam desligados.'); return; }
   const vs = 'attribute vec2 a;varying vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}';
-  const fs = `precision mediump float;varying vec2 v;uniform sampler2D A,B;uniform vec2 sc,of,px;
-uniform float e,cn,st,tp,tn,hi,sh,vg,sp,gr,lf,mb,fa,sd;uniform vec3 fc;
+  const fs = `precision mediump float;varying vec2 v;uniform sampler2D A,B;uniform vec2 sc,of,px,dr;
+uniform float e,cn,st,tp,tn,hi,sh,vg,sp,gr,lf,md,pr,fa,sd,ar;uniform vec3 fc;
 float rn(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+sd)*43758.5453);}
-void main(){vec2 q=(v-.5)/sc+.5+of;vec3 c=vec3(0.);
-if(q.x>=0.&&q.x<=1.&&q.y>=0.&&q.y<=1.){c=texture2D(A,q).rgb;
-if(sp>0.){vec3 b=(texture2D(A,q+vec2(px.x,0.)).rgb+texture2D(A,q-vec2(px.x,0.)).rgb+texture2D(A,q+vec2(0.,px.y)).rgb+texture2D(A,q-vec2(0.,px.y)).rgb)*.25;c+=(c-b)*sp;}}
+bool inb(vec2 s){return s.x>=0.&&s.x<=1.&&s.y>=0.&&s.y<=1.;}
+vec3 ga(vec2 s){if(!inb(s))return vec3(0.);vec2 q=(s-.5)/sc+.5+of;if(!inb(q))return vec3(0.);
+vec3 c=texture2D(A,q).rgb;
+if(sp>0.){vec3 b=(texture2D(A,q+vec2(px.x,0.)).rgb+texture2D(A,q-vec2(px.x,0.)).rgb+texture2D(A,q+vec2(0.,px.y)).rgb+texture2D(A,q-vec2(0.,px.y)).rgb)*.25;c+=(c-b)*sp;}
 c*=e;float l=dot(c,vec3(.2126,.7152,.0722));
 c+=sh*(1.-smoothstep(0.,.55,l))+hi*smoothstep(.45,1.,l);
 c=(c-.5)*cn+.5;l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,st);
 c.r+=tp;c.b-=tp;c.g+=tn;c.r-=tn*.5;c.b-=tn*.5;
-c=c*(1.-lf)+lf;c*=1.-vg*smoothstep(.35,.85,distance(v,vec2(.5))*1.2);
-c+=(rn(v*vec2(913.,577.))-.5)*gr;c=clamp(c,0.,1.);
-if(mb>0.)c=mix(c,texture2D(B,v).rgb,mb);c=mix(c,fc,fa);gl_FragColor=vec4(c,1.);}`;
+c=c*(1.-lf)+lf;c*=1.-vg*smoothstep(.35,.85,distance(s,vec2(.5))*1.2);return clamp(c,0.,1.);}
+vec3 gb(vec2 s){return inb(s)?texture2D(B,s).rgb:vec3(0.);}
+vec3 bA(vec2 s,float r){return (ga(s)+ga(s+vec2(r,0.))+ga(s-vec2(r,0.))+ga(s+vec2(0.,r*ar))+ga(s-vec2(0.,r*ar)))*.2;}
+vec3 bB(vec2 s,float r){return (gb(s)+gb(s+vec2(r,0.))+gb(s-vec2(r,0.))+gb(s+vec2(0.,r*ar))+gb(s-vec2(0.,r*ar)))*.2;}
+void main(){vec3 c;float p=pr;int m=int(md+.5);
+if(m==0||p>=1.)c=ga(v);
+else if(m==1)c=mix(gb(v),ga(v),p);
+else if(m==2){float r=.02*(1.-abs(2.*p-1.));c=mix(bB(v,r),bA(v,r),smoothstep(.25,.75,p));}
+else if(m==3){vec2 a=v-dr*(1.-p);c=inb(a)?ga(a):gb(v);}
+else if(m==4){vec2 a=v-dr*(1.-p),b=v+dr*p;c=inb(a)?ga(a):gb(b);}
+else if(m==5){vec2 b=(v-.5)/(1.+p*1.2)+.5,a=(v-.5)/(1.25-.25*p)+.5;c=mix(gb(b),ga(a),smoothstep(.35,.9,p));}
+else if(m==6){vec2 b=(v-.5)*(1.+p*2.5)+.5;c=inb(b)?mix(gb(b),ga(v),p*p):ga(v);}
+else if(m==7){float k=smoothstep(v.x-.05,v.x+.05,p*1.1-.05);c=mix(gb(v),ga(v),k);}
+else if(m==8){vec2 d=(v-.5)*vec2(ar,1.);float r=p*.75*max(ar,1.);c=mix(gb(v),ga(v),1.-smoothstep(r-.01,r+.01,length(d)));}
+else if(m==9){float a=p*3.14159;vec2 d=(v-.5)*vec2(ar,1.);d=mat2(cos(a),-sin(a),sin(a),cos(a))*d/(1.-p*.85);c=mix(gb(d/vec2(ar,1.)+.5),ga(v),smoothstep(.4,1.,p));}
+else{float o=(1.-p)*.035*step(.5,rn(vec2(floor(v.y*24.),floor(sd*3.))));c=vec3(ga(v+vec2(o,0.)).r,ga(v).g,ga(v-vec2(o,0.)).b);if(p<.35)c=mix(gb(v+vec2(o,0.)),c,p/.35);}
+c+=(rn(v*vec2(913.,577.))-.5)*gr;c=clamp(c,0.,1.);c=mix(c,fc,fa);gl_FragColor=vec4(c,1.);}`;
   const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); gl.useProgram(p);
   const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const a = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
   const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
   const tA = tex(), tB = tex(); gl.bindTexture(gl.TEXTURE_2D, tB); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
-  const U = {}; for (const n of ['A', 'B', 'sc', 'of', 'px', 'e', 'cn', 'st', 'tp', 'tn', 'hi', 'sh', 'vg', 'sp', 'gr', 'lf', 'mb', 'fa', 'sd', 'fc']) U[n] = gl.getUniformLocation(p, n);
+  const U = {}; for (const n of ['A', 'B', 'sc', 'of', 'px', 'dr', 'e', 'cn', 'st', 'tp', 'tn', 'hi', 'sh', 'vg', 'sp', 'gr', 'lf', 'md', 'pr', 'fa', 'sd', 'ar', 'fc']) U[n] = gl.getUniformLocation(p, n);
   gl.uniform1i(U.A, 0); gl.uniform1i(U.B, 1);
   G = { tA, tB, U, bW: 0, bH: 0 };
 }
@@ -245,22 +265,21 @@ function stabAt(c, srcT) {
   const g = a => a[clamp(i, 0, n)] * (1 - k) + a[clamp(i + 1, 0, n)] * k;
   return [g(s.x), g(s.y), s.z || 1.08];
 }
-function transAt(i, lt) { // [mixB, fadeAmt, cor]
-  const c = P.clips[i], d0 = cdur(c); let mb = 0, fa = 0, col = [0, 0, 0];
-  if (i > 0 && c.tr && c.tr.t !== 'corte') { const d = c.tr.d;
-    if (c.tr.t === 'dissolver' && G && G.hasB && G.bFor === c.id) { if (lt < d) mb = 1 - lt / d; }
-    else if (c.tr.t === 'preto' || c.tr.t === 'branco') { if (lt < d / 2) { fa = 1 - lt / (d / 2); col = c.tr.t === 'branco' ? [1, 1, 1] : col; } } }
-  if (i === 0 && c.tr && c.tr.t === 'preto' && lt < c.tr.d) fa = 1 - lt / c.tr.d;
+function transAt(i, lt) { // [modo, progresso, direção, fade, cor do fade]
+  const c = P.clips[i], d0 = cdur(c); let md = 0, pr = 1, dir = [0, 0], fa = 0, col = [0, 0, 0];
+  const t = c.tr && TR[c.tr.t] ? c.tr : null;
+  if (i > 0 && t && TR[t.t][1] > 0 && lt < t.d && G && G.hasB && G.bFor === c.id) { md = TR[t.t][1]; pr = clamp(lt / t.d, 0, 1); dir = TR[t.t][2] || [0, 0]; }
+  if (t && (t.t === 'preto' || t.t === 'branco')) { const h = i > 0 ? t.d / 2 : t.d; if (lt < h && (i > 0 || t.t === 'preto')) { fa = 1 - lt / h; col = t.t === 'branco' ? [1, 1, 1] : [0, 0, 0]; } }
   const nx = P.clips[i + 1];
   if (nx && nx.tr && (nx.tr.t === 'preto' || nx.tr.t === 'branco')) { const h = nx.tr.d / 2, r = d0 - lt; if (r < h) { fa = Math.max(fa, 1 - r / h); col = nx.tr.t === 'branco' ? [1, 1, 1] : [0, 0, 0]; } }
   if (c.fo > 0 && d0 - lt < c.fo) { fa = Math.max(fa, 1 - (d0 - lt) / c.fo); col = [0, 0, 0]; }
-  return [clamp(mb, 0, 1), clamp(fa, 0, 1), col];
+  return [md, pr, dir, clamp(fa, 0, 1), col];
 }
 function draw() {
   const W = cv.width, H = cv.height, c = P.clips[idx], fe = c && files.get(c.file), img = isImg(c), el = img ? (fe && fe.img) : V[cur];
   cx.fillStyle = '#000';
   if (!c || !fe || !el || (img ? !el.complete : el.readyState < 2)) { if (!c) cx.fillRect(0, 0, W, H); return; }
-  const lt = T - (starts[idx] || 0), [mb, fa, col] = transAt(idx, lt);
+  const lt = T - (starts[idx] || 0), [md, pr, dir, fa, col] = transAt(idx, lt);
   if (G) {
     if (glc.width !== W) { glc.width = W; glc.height = H; G.hasB = false; }
     gl.viewport(0, 0, W, H); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tA);
@@ -275,7 +294,7 @@ function draw() {
     gl.uniform1f(U.e, Math.pow(2, f('exp', 1))); gl.uniform1f(U.cn, 1 + f('con', .8)); gl.uniform1f(U.st, 1 + f('sat', 1));
     gl.uniform1f(U.tp, f('temp', .1)); gl.uniform1f(U.tn, f('tint', .08)); gl.uniform1f(U.hi, f('hi', .35)); gl.uniform1f(U.sh, f('sh', .35));
     gl.uniform1f(U.vg, f('vig', .7)); gl.uniform1f(U.sp, f('sharp', 1.2)); gl.uniform1f(U.gr, f('grain', .12)); gl.uniform1f(U.lf, f('lift', .2));
-    gl.uniform1f(U.mb, mb); gl.uniform1f(U.fa, fa); gl.uniform3f(U.fc, col[0], col[1], col[2]); gl.uniform1f(U.sd, (T * 37) % 100);
+    gl.uniform1f(U.md, md); gl.uniform1f(U.pr, pr); gl.uniform2f(U.dr, dir[0], dir[1]); gl.uniform1f(U.ar, W / H); gl.uniform1f(U.fa, fa); gl.uniform3f(U.fc, col[0], col[1], col[2]); gl.uniform1f(U.sd, (T * 37) % 100);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tB); gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     cx.drawImage(glc, 0, 0);
@@ -321,8 +340,8 @@ function syncAudio() {
   const c = P.clips[idx];
   if (VA.length) {
     const n = VA[cur], o = VA[1 - cur]; o.g.gain.value = 0;
-    if (c && playing && !isImg(c)) { const lt = T - starts[idx], [mb, fa] = transAt(idx, lt);
-      n.g.gain.value = c.mute ? 0 : (c.vol / 100) * (1 - fa) * (1 - mb * .7);
+    if (c && playing && !isImg(c)) { const lt = T - starts[idx], [md, pr, , fa] = transAt(idx, lt);
+      n.g.gain.value = c.mute ? 0 : (c.vol / 100) * (1 - fa) * (md ? .3 + .7 * pr : 1);
       n.hp.frequency.value = c.voice ? 90 : 10; n.pk.gain.value = c.voice ? 4 : 0; n.cp.threshold.value = c.voice ? -26 : 0; n.cp.ratio.value = c.voice ? 3 : 1;
     } else n.g.gain.value = 0;
   }
@@ -333,7 +352,7 @@ function syncAudio() {
     if (o.el.paused) { o.el.currentTime = Math.max(0, pos); o.el.playbackRate = 1; o.el.play().catch(() => {}); }
     else if (Math.abs(dft) > .25) { o.el.currentTime = Math.max(0, pos); o.el.playbackRate = 1; }
     else o.el.playbackRate = 1 + clamp(dft * .8, -.06, .06);  // corrige aos poucos, sem pulo no som
-    if (o.g) { const lt = T - starts[idx], [mb, fa] = transAt(idx, lt); o.g.gain.value = (want.v / 100) * (1 - fa); } } }
+    if (o.g) { const lt = T - starts[idx], [, , , fa] = transAt(idx, lt); o.g.gain.value = (want.v / 100) * (1 - fa); } } }
   const speech = c && ((c.la && c.la.v > 0) || (!c.mute && c.vol > 0 && isSpeech(c.file)));
   for (const m of P.audio) { const o = musFor(m); if (!o) continue; const len = m.out - m.in, lt = T - m.start, on = playing && lt >= 0 && lt < len;
     if (on) { const want = m.in + lt; if (o.el.paused) { o.el.currentTime = want; o.el.play().catch(() => {}); } else if (Math.abs(o.el.currentTime - want) > .35) o.el.currentTime = want;
@@ -374,13 +393,13 @@ async function play() {
   playing = true; try { await el.play(); } catch (e) { playing = false; toast('Toque em play de novo para liberar o som.'); }
   ui();
 }
-function pause() { playing = false; V.forEach(v => v.pause()); for (const o of musEl.values()) o.el.pause(); for (const o of voz.values()) o.el.pause(); syncAudio(); ui(); }
+function pause() { stopAt = 0; playing = false; V.forEach(v => v.pause()); for (const o of musEl.values()) o.el.pause(); for (const o of voz.values()) o.el.pause(); syncAudio(); ui(); }
 async function prepare(n) { prepIdx = n; const c = P.clips[n]; if (!c || isImg(c)) return; if (!await loadEl(V[1 - cur], c, c.in)) prepIdx = -1; }
 async function advance() {
   if (advancing) return; advancing = true;
   const n = idx + 1; V[cur].pause();
   if (n >= P.clips.length) { playing = false; T = total; advancing = false; ui(); syncAudio(); if (exp.on) endExport(); return; }
-  const nx = P.clips[n]; if (nx.tr && nx.tr.t === 'dissolver') { freezeToB(); G && (G.bFor = nx.id); }
+  const nx = P.clips[n]; if (nx.tr && TR[nx.tr.t] && TR[nx.tr.t][1] > 0) { freezeToB(); G && (G.bFor = nx.id); }
   if (isImg(nx)) { idx = n; prepIdx = -1; imgAnchor = performance.now(); advancing = false; return; }
   if (prepIdx !== n) await loadEl(V[1 - cur], nx, nx.in);
   cur = 1 - cur; idx = n; prepIdx = -1; const el = V[cur]; el.playbackRate = nx.speed;
@@ -394,7 +413,7 @@ function tick() {
     else if (c) { T = starts[idx] + Math.max(0, (el.currentTime - c.in) / c.speed);
       if (el.currentTime >= c.out - .03 || el.ended) advance();
       else if (prepIdx !== idx + 1 && (c.out - el.currentTime) / c.speed < 3) prepare(idx + 1); }
-    syncAudio(); dirty = true; setScroll(); ui(); }
+    syncAudio(); dirty = true; setScroll(); ui(); if (stopAt && T >= stopAt) { stopAt = 0; pause(); } }
   if (dirty) { dirty = playing; draw(); }
   requestAnimationFrame(tick);
 }
@@ -417,8 +436,10 @@ function renderTL() {
   $('ruler').innerHTML = r;
   const S = (k, o) => sel && sel.k === k && sel.id === o.id ? ' sel' : '';
   $('trV').innerHTML = P.clips.map((c, i) => { const e = files.get(c.file), w = Math.max(4, cdur(c) * pps - 2);
-    return `<div class="it vc${w < 60 ? ' nar' : ''}${e ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" data-f="${esc(c.file)}" style="left:${p + starts[i] * pps}px;width:${w}px;${e && e.thumb ? `background-image:url(${e.thumb})` : ''}">${c.tr && c.tr.t !== 'corte' && i ? '<i class="tr"></i>' : ''}<b class="hd l"></b><span>${i + 1}${c.speed !== 1 ? ' · ' + c.speed + 'x' : ''}${c.stab && c.stab.on ? ' · estab.' : ''}</span><b class="hd r"></b></div>`; }).join('');
+    return `<div class="it vc${w < 60 ? ' nar' : ''}${e ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" data-f="${esc(c.file)}" style="left:${p + starts[i] * pps}px;width:${w}px;${e && e.thumb ? `background-image:url(${e.thumb})` : ''}"><b class="hd l"></b><span>${i + 1}${c.speed !== 1 ? ' · ' + c.speed + 'x' : ''}${c.stab && c.stab.on ? ' · estab.' : ''}</span><b class="hd r"></b></div>`; }).join('');
   $('trT').innerHTML = P.texts.map(t => `<div class="it tx${S('t', t)}" data-k="t" data-id="${t.id}" style="left:${p + t.start * pps}px;width:${Math.max(8, t.dur * pps)}px"><b class="hd l"></b><span>${esc(t.text)}</span><b class="hd r"></b></div>`).join('');
+  $('trJ').innerHTML = P.clips.map((c, i) => { if (!i || cdur(c) * pps < 26 || cdur(P.clips[i - 1]) * pps < 26) return ''; const on = c.tr && c.tr.t !== 'corte';
+    return `<button class="jn${on ? ' on' : ''}" data-j="${c.id}" style="left:${p + starts[i] * pps - 12}px" aria-label="Transição antes da cena ${i + 1}" title="${on ? esc(TR[c.tr.t] ? TR[c.tr.t][0] : '') : 'Adicionar transição'}"><svg viewBox="0 0 24 24"><path d="M4 6h9v12H4zM11 6h9v12h-9z"/></svg></button>`; }).join('');
   $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${(files.has(c.la.f) || files.has(c.la.f.replace(/\.mp3$/i, '.m4a'))) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>voz${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
   $('trA').innerHTML = P.audio.map(m => `<div class="it au${files.has(m.file) ? '' : ' miss'}${S('a', m)}" data-k="a" data-id="${m.id}" style="left:${p + m.start * pps}px;width:${Math.max(8, (m.out - m.in) * pps)}px"><b class="hd l"></b><span>♪ ${esc(m.file)}</span><b class="hd r"></b></div>`).join('');
   setScroll();
@@ -486,7 +507,8 @@ addEventListener('pointerup', e => {
   if (d.k === 'c') { const i = P.clips.indexOf(d.o); seek(starts[i] + (d.mode === 'trim' && d.h === 'r' ? cdur(d.o) - .05 : 0)); }
 });
 addEventListener('pointercancel', () => { if (drag && drag.mode) { commit(); } drag = null; cancelHold(); $('ins').style.display = 'none'; });
-tl.addEventListener('click', e => { if (!e.target.closest('.it') && sel) { sel = null; renderTL(); toolbar(); closeSheet(); } });
+tl.addEventListener('click', e => { const j = e.target.closest('.jn'); if (j) { pause(); select('c', j.dataset.j); openPanel('transicao'); return; }
+  if (!e.target.closest('.it') && sel) { sel = null; renderTL(); toolbar(); closeSheet(); } });
 
 /* ---------- seleção, ferramentas e painéis ---------- */
 function select(k, i) {
@@ -564,7 +586,9 @@ function refreshSheet() {
     case 'enquadrar': if (!need('c')) break; t = 'Enquadrar';
       h = sl('zoom', 'Zoom', 100, 200, 1, o.zoom, '%') + sl('px', 'Horizontal', -100, 100, 1, o.px) + sl('py', 'Vertical', -100, 100, 1, o.py) + `<div class="btns"><button data-b="zeraEnq">Centralizar</button></div><p class="note">Dê zoom primeiro; depois mova para os lados ou para cima e baixo.</p>`; break;
     case 'transicao': if (!need('c')) break; t = 'Transição de entrada';
-      h = `<p class="note">Como esta cena entra depois da anterior.</p>` + chips('tr', TRANS, o.tr.t) + sl('trd', 'Duração', .2, 2, .1, o.tr.d, 's') + sl('fo', 'Escurecer no fim', 0, 3, .1, o.fo, 's') + `<div class="btns"><button data-b="trTodas">Usar em todas as cenas</button></div>`; break;
+      { const n = P.clips.indexOf(o); t = n ? `Transição · cena ${n} → ${n + 1}` : 'Transição de abertura';
+      h = (n ? '' : '<p class="note">Esta é a primeira cena: só o fade preto faz efeito aqui.</p>') + `<div class="grid tg">${TRANS.map(([k, l]) => `<button class="fl tgi${o.tr.t === k ? ' on' : ''}" data-c="tr" data-v="${k}"><i class="tgv tv-${k}"></i>${l}</button>`).join('')}</div>` +
+        sl('trd', 'Duração', .2, 2, .1, o.tr.d, 's') + `<div class="btns"><button class="pri" data-b="trVer">Ver a transição</button><button data-b="trTodas">Usar em todas as cenas</button></div>` + sl('fo', 'Escurecer no fim', 0, 3, .1, o.fo, 's'); } break;
     case 'texto': if (!o || sel.k !== 't') { t = 'Texto'; h = '<p class="note">Toque em Texto na barra para criar um.</p>'; break; } t = 'Texto';
       h = `<textarea id="txIn" rows="2" data-tx="text">${esc(o.text)}</textarea>` + chips('font', Object.entries(TFONT).map(([k, v]) => [k, v[0]]), o.font) + chips('pos', [['topo', 'Em cima'], ['centro', 'No meio'], ['baixo', 'Embaixo']], o.pos) +
         chips('anim', [['fade', 'Aparecer'], ['subir', 'Subir'], ['nenhuma', 'Sem animação']], o.anim) + chips('color', [['#f2ebdd', 'Marfim'], ['#ffffff', 'Branco'], ['#d6b46a', 'Dourado'], ['#111111', 'Preto']], o.color) +
@@ -622,7 +646,7 @@ $('shB').addEventListener('click', e => {
   if (b.dataset.c === 'res') return;
   if (b.dataset.c) { if (!o && b.dataset.c !== 'speed') return; snap(); const v = b.dataset.v, k = b.dataset.c;
     if (k === 'speed') { o.speed = +v; if (P.clips[idx] === o) V[cur].playbackRate = +v; } else if (k === 'tr') o.tr.t = v; else o[k] = v;
-    commit(); refreshSheet(); return; }
+    commit(); refreshSheet(); if (k === 'tr' && v !== 'corte') previewTrans(o); return; }
   if (b.dataset.flt) { snap(); const n = b.dataset.flt; const tgt = panel === 'filtrosTodos' || !o || sel.k !== 'c' ? P.clips : [o]; tgt.forEach(c => c.flt.n = n); commit(); refreshSheet(); return; }
   if (b.dataset.go != null) { pause(); seek(+b.dataset.go + .01); if (!isDesk()) closeSheet(); return; }
   if (b.dataset.sela) { select('a', b.dataset.sela); openPanel('som'); return; }
@@ -636,6 +660,7 @@ $('shB').addEventListener('click', e => {
     case 'fltTodas': snap(); P.clips.forEach(c => c.flt = { ...o.flt }); commit(); toast('Filtro em todas as cenas.'); break;
     case 'fltCap': snap(); P.clips.filter(same).forEach(c => c.flt = { ...o.flt }); commit(); toast('Filtro no capítulo ' + chapOf(o) + '.'); break;
     case 'volTodas': snap(); P.clips.forEach(c => c.vol = o.vol); commit(); break;
+    case 'trVer': previewTrans(o); break;
     case 'trTodas': snap(); P.clips.forEach((c, i) => { if (i) c.tr = { ...o.tr }; }); commit(); toast('Transição em todas as cenas.'); break;
     case 'zeraEnq': snap(); Object.assign(o, { zoom: 100, px: 0, py: 0 }); commit(); refreshSheet(); break;
     case 'stab': stabilize(o); break;
@@ -662,6 +687,8 @@ $('shB').addEventListener('click', e => {
     case 'senha': try { localStorage.setItem('jm-senha', $('pwIn').value); } catch (_) {} toast('Senha guardada.'); break;
   }
 });
+let stopAt = 0;
+async function previewTrans(c) { const i = P.clips.indexOf(c); if (i < 0) return; pause(); await seek(Math.max(0, starts[i] - 1.2)); stopAt = starts[i] + (c.tr ? c.tr.d : .6) + .9; play(); }
 function previewFilter(c) {
   const k = c.dataset.prev, x = c.getContext('2d'), el = V[cur], src = P.clips[idx];
   x.fillStyle = '#222'; x.fillRect(0, 0, 160, 90);
@@ -750,7 +777,7 @@ Ações possíveis (use só estas; "alvo" pode ser "selecionada", "todas", {"cap
 {"op":"dividir","tempo":segundos_no_filme}
 {"op":"apagar","alvo":ALVO}
 {"op":"mover","cena":n,"para":m}
-{"op":"transicao","alvo":ALVO,"tipo":"corte|dissolver|preto|branco","duracao":0.2..2}
+{"op":"transicao","alvo":ALVO,"tipo":"${Object.keys(TR).join('|')}","duracao":0.2..2}  (a transição entra ANTES da cena alvo)
 {"op":"enquadrar","alvo":ALVO,"zoom":100..200,"x":-100..100,"y":-100..100}
 {"op":"estabilizar","alvo":ALVO}
 {"op":"texto","inicio":segundos,"duracao":segundos,"texto":"...","estilo":"elegante|moderna|manuscrita","posicao":"topo|centro|baixo"}
@@ -816,7 +843,7 @@ function applyActions(list) {
       case 'dividir': layout(); T = clamp(+x.tempo, 0, total); split(); n++; break;
       case 'apagar': P.clips = P.clips.filter(c => !tg.includes(c)); n++; break;
       case 'mover': { const i = x.cena - 1, j = x.para - 1; if (P.clips[i] && j >= 0 && j < P.clips.length) { const [c] = P.clips.splice(i, 1); P.clips.splice(j, 0, c); n++; } break; }
-      case 'transicao': tg.forEach(c => c.tr = { t: TRANS.some(t => t[0] === x.tipo) ? x.tipo : 'dissolver', d: clamp(+x.duracao || .6, .2, 2) }); n++; break;
+      case 'transicao': tg.forEach(c => c.tr = { t: TR[x.tipo] ? x.tipo : 'dissolver', d: clamp(+x.duracao || .6, .2, 2) }); n++; break;
       case 'enquadrar': tg.forEach(c => { if (x.zoom != null) c.zoom = clamp(+x.zoom, 100, 200); if (x.x != null) c.px = clamp(+x.x, -100, 100); if (x.y != null) c.py = clamp(+x.y, -100, 100); }); n++; break;
       case 'estabilizar': stabQ.push(...tg); n++; break;
       case 'texto': P.texts.push({ id: id('t'), start: +x.inicio || 0, dur: +x.duracao || 4, text: String(x.texto || ''), font: TFONT[x.estilo] ? x.estilo : 'elegante', size: 100, pos: ['topo', 'centro', 'baixo'].includes(x.posicao) ? x.posicao : 'baixo', color: '#f2ebdd', anim: 'fade' }); n++; break;

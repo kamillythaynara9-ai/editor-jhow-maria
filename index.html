@@ -84,7 +84,20 @@ svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
 .it span{position:absolute;left:4px;right:4px;bottom:2px;font-size:10px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;text-shadow:0 1px 2px #000}
 .vc{background:var(--vid) center/auto 100% repeat-x;border:1px solid #000}
 .vc.miss{background:repeating-linear-gradient(45deg,#5a2a22 0 8px,#3b1d18 8px 16px)}
-.vc i.tr{position:absolute;left:-1px;top:50%;width:14px;height:14px;margin-top:-7px;background:#fff;border-radius:3px;transform:rotate(45deg);opacity:.85}
+.tJ{top:64px;height:64px;pointer-events:none;z-index:6}
+.jn{position:absolute;top:20px;width:24px;height:24px;min-height:0;padding:0;border-radius:7px;background:#fff;color:#111;border:2px solid #111;display:grid;place-items:center;pointer-events:auto;box-shadow:0 1px 4px rgba(0,0,0,.6)}
+.jn svg{width:14px;height:14px}.jn.on{background:var(--acc)}
+.tg{grid-template-columns:repeat(auto-fill,minmax(78px,1fr))}
+.tgi{font-size:11.5px;padding:6px 2px}
+.tgv{display:block;width:100%;aspect-ratio:16/9;border-radius:6px;background:linear-gradient(90deg,#6b5a3e 50%,#2f4f6f 50%);position:relative;overflow:hidden}
+.tgv::after{content:"";position:absolute;inset:0;background:#2f4f6f;animation:tgx 1.6s ease-in-out infinite}
+.tv-corte::after{animation:none;opacity:0}.tv-dissolver::after,.tv-desfoque::after{animation-name:tgf}.tv-preto::after{background:#000;animation-name:tgf}.tv-branco::after{background:#fff;animation-name:tgf}
+.tv-deslizarD::after,.tv-empurrarD::after{animation-name:tgxr}.tv-deslizarC::after{animation-name:tgy}.tv-deslizarB::after{animation-name:tgyd}
+.tv-zoomIn::after,.tv-zoomOut::after,.tv-girar::after{animation-name:tgz}.tv-circulo::after{animation-name:tgc}.tv-glitch::after{animation-name:tgg}
+@keyframes tgx{0%,20%{transform:translateX(100%)}60%,100%{transform:none}}@keyframes tgxr{0%,20%{transform:translateX(-100%)}60%,100%{transform:none}}
+@keyframes tgy{0%,20%{transform:translateY(100%)}60%,100%{transform:none}}@keyframes tgyd{0%,20%{transform:translateY(-100%)}60%,100%{transform:none}}
+@keyframes tgf{0%,20%{opacity:0}60%,100%{opacity:1}}@keyframes tgz{0%,20%{transform:scale(0) rotate(-90deg)}60%,100%{transform:none}}
+@keyframes tgc{0%,20%{clip-path:circle(0)}60%,100%{clip-path:circle(75%)}}@keyframes tgg{0%,30%{opacity:0;transform:translateX(6px)}35%{opacity:1;transform:translateX(-4px)}40%,100%{transform:none}}
 .tx{background:var(--txt)}.au{background:var(--aud)}.vz{background:#3a6ea5}.vz span{top:2px;bottom:auto}
 .tx span,.au span{top:4px;bottom:auto}
 .it.sel{outline:2px solid #fff;outline-offset:-1px;z-index:3}
@@ -101,6 +114,7 @@ svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke
     <div class="trk tT" id="trT"></div>
     <div class="trk tV" id="trV"></div>
     <div class="trk tZ" id="trZ"></div>
+    <div class="trk tJ" id="trJ"></div>
     <div class="trk tA" id="trA"></div>
     <div class="ins" id="ins"></div>
   </div></div><div class="ph"></div>
