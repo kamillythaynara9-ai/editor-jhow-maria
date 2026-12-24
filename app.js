@@ -12,10 +12,11 @@ const mob = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const isDesk = () => matchMedia('(min-width:1000px)').matches;
 
 /* ---------- específico deste filme ---------- */
-const CH = [[1, 'Abertura'], [7, 'Preparação'], [21, 'O noivo'], [32, 'O vestido'], [44, 'A igreja'], [52, 'Chegada'], [67, 'A noiva chega'], [74, 'As entradas'], [114, 'A cerimônia'], [142, 'Os votos'], [158, 'A saída'], [172, 'Fim']];
+const CH = (window.JM_MONT && window.JM_MONT.ch) || [[1, 'Abertura']];
+const FALA = new Set((window.JM_MONT && window.JM_MONT.fala) || []);
 const fnum = n => parseInt(String(n), 10) || 0;
 const chapterOf = name => { const n = fnum(name); let c = CH[0][1]; for (const [s, t] of CH) if (n >= s) c = t; return c; };
-const isSpeech = name => { const n = fnum(name); return n >= 114 && n <= 157; };
+const isSpeech = name => FALA.has(fnum(name));
 const MONT = window.JM_MONT || null;
 
 /* ---------- ajustes e filtros ---------- */
@@ -36,7 +37,7 @@ const TRANS = Object.entries(TR).map(([k, v]) => [k, v[0]]);
 const TFONT = { elegante: ['Elegante', 'italic 400 ', 'Cardo, Georgia, serif', 1], moderna: ['Moderna', '600 ', 'Inter, system-ui, sans-serif', .9], manuscrita: ['Manuscrita', '400 ', '"Great Vibes", cursive', 1.45] };
 
 /* ---------- estado ---------- */
-const KEY = 'jm-editor-v2';
+const KEY = 'jm-editor-v3';
 let P = { v: 2, clips: [], audio: [], texts: [] };
 const files = new Map();     // nome -> {url, dur, thumb, kind}
 let sel = null;              // {k:'c'|'t'|'a', id}
@@ -91,11 +92,11 @@ function fromMontage() {
   return MONT.clips.map(m => { const c = newClip(m.file, (files.get(m.file) || {}).dur || 5); if (m.vol != null) c.vol = m.vol; if (m.la) c.la = { ...m.la }; return c; });
 }
 async function autoLoad() {  // no site (Vercel) o filme já vem junto: clipes 720p na pasta clipes/
-  let L = null; try { const r = await fetch('clipes/lista.json', { cache: 'no-cache' }); if (r.ok) L = await r.json(); } catch (_) {}
+  let L = null; try { const r = await fetch('cenas/lista.json', { cache: 'no-cache' }); if (r.ok) L = await r.json(); } catch (_) {}
   if (!L || !Array.isArray(L.arquivos)) return false;
   $('emptyNote').textContent = 'Carregando o filme…';
-  for (const x of L.arquivos) if (!files.has(x.n)) files.set(x.n, { url: 'clipes/' + encodeURIComponent(x.n), dur: x.d, kind: x.k || 'v', thumb: x.t || null, web: true });
-  for (const x of L.arquivos) if (x.k === 'a') { try { const r = await fetch('clipes/' + encodeURIComponent(x.n)); if (r.ok) files.get(x.n).url = URL.createObjectURL(await r.blob()); } catch (_) {} }  // áudio inteiro na memória: pular para qualquer ponto funciona em todo celular
+  for (const x of L.arquivos) if (!files.has(x.n)) files.set(x.n, { url: 'cenas/' + encodeURIComponent(x.n), dur: x.d, kind: x.k || 'v', thumb: x.t || null, web: true });
+  for (const x of L.arquivos) if (x.k === 'a') { try { const r = await fetch('cenas/' + encodeURIComponent(x.n)); if (r.ok) files.get(x.n).url = URL.createObjectURL(await r.blob()); } catch (_) {} }  // áudio inteiro na memória: pular para qualquer ponto funciona em todo celular
   if (!P.clips.length) P.clips = fromMontage() || [];
   $('empty').style.display = 'none'; commit(); setScroll(); seek(T);
   return true;
@@ -169,7 +170,7 @@ async function initCloud() {
     const [db, us] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
     if (!db || !us) { setSave('Salvo neste aparelho'); return; }
     cloud.assets = await Promise.resolve(window.claude.use('assets')).catch(() => null);
-    const uid = await us.id(); cloud.ref = db.doc('data/users/' + uid + '/projeto');
+    const uid = await us.id(); cloud.ref = db.doc('data/users/' + uid + '/projeto3');
     const snapD = await Promise.race([cloud.ref.get(), new Promise((_, r) => setTimeout(() => r(new Error('tempo')), 10000))]);
     let remoteT = 0;
     if (snapD.exists) { const d = snapD.data() || {}; remoteT = d.t || 0; let j = null; try { j = JSON.parse(d.json); } catch (_) {}
@@ -353,7 +354,7 @@ function syncAudio() {
     else if (Math.abs(dft) > .25) { o.el.currentTime = Math.max(0, pos); o.el.playbackRate = 1; }
     else o.el.playbackRate = 1 + clamp(dft * .8, -.06, .06);  // corrige aos poucos, sem pulo no som
     if (o.g) { const lt = T - starts[idx], [, , , fa] = transAt(idx, lt); o.g.gain.value = (want.v / 100) * (1 - fa); } } }
-  const speech = c && ((c.la && c.la.v > 0) || (!c.mute && c.vol > 0 && isSpeech(c.file)));
+  const speech = c && isSpeech(c.file) && ((c.la && c.la.v > 0) || (!c.mute && c.vol > 0));
   for (const m of P.audio) { const o = musFor(m); if (!o) continue; const len = m.out - m.in, lt = T - m.start, on = playing && lt >= 0 && lt < len;
     if (on) { const want = m.in + lt; if (o.el.paused) { o.el.currentTime = want; o.el.play().catch(() => {}); } else if (Math.abs(o.el.currentTime - want) > .35) o.el.currentTime = want;
       if (o.g) { const tgt = (m.vol / 100) * clamp(fade(lt, len, m.fi, m.fo), 0, 1) * (m.duck && speech ? .25 : 1); o.g.gain.setTargetAtTime(tgt, ac.currentTime, .08); } }
@@ -440,7 +441,7 @@ function renderTL() {
   $('trT').innerHTML = P.texts.map(t => `<div class="it tx${S('t', t)}" data-k="t" data-id="${t.id}" style="left:${p + t.start * pps}px;width:${Math.max(8, t.dur * pps)}px"><b class="hd l"></b><span>${esc(t.text)}</span><b class="hd r"></b></div>`).join('');
   $('trJ').innerHTML = P.clips.map((c, i) => { if (!i || cdur(c) * pps < 26 || cdur(P.clips[i - 1]) * pps < 26) return ''; const on = c.tr && c.tr.t !== 'corte';
     return `<button class="jn${on ? ' on' : ''}" data-j="${c.id}" style="left:${p + starts[i] * pps - 12}px" aria-label="Transição antes da cena ${i + 1}" title="${on ? esc(TR[c.tr.t] ? TR[c.tr.t][0] : '') : 'Adicionar transição'}"><svg viewBox="0 0 24 24"><path d="M4 6h9v12H4zM11 6h9v12h-9z"/></svg></button>`; }).join('');
-  $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${(files.has(c.la.f) || files.has(c.la.f.replace(/\.mp3$/i, '.m4a'))) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>voz${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
+  $('trZ').innerHTML = P.clips.map((c, i) => !c.la ? '' : `<div class="it vz${(files.has(c.la.f) || files.has(c.la.f.replace(/\.mp3$/i, '.m4a'))) ? '' : ' miss'}${S('c', c)}" data-k="c" data-id="${c.id}" style="left:${p + starts[i] * pps}px;width:${Math.max(4, cdur(c) * pps - 2)}px"><span>som${c.la.v !== 100 ? ' ' + c.la.v + '%' : ''}</span></div>`).join('');
   $('trA').innerHTML = P.audio.map(m => `<div class="it au${files.has(m.file) ? '' : ' miss'}${S('a', m)}" data-k="a" data-id="${m.id}" style="left:${p + m.start * pps}px;width:${Math.max(8, (m.out - m.in) * pps)}px"><b class="hd l"></b><span>♪ ${esc(m.file)}</span><b class="hd r"></b></div>`).join('');
   setScroll();
 }
@@ -936,9 +937,6 @@ addEventListener('resize', () => renderTL());
 function boot(d) {
   let j = d && Array.isArray(d.clips) && d.clips.length ? d : null;
   if (!j) try { j = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) {}
-  if (!j) try { const o = JSON.parse(localStorage.getItem('jm-editor-v1') || 'null'); if (o && o.clips) { // edição da primeira versão
-    j = { clips: o.clips.map(c => ({ ...c, adj: { exp: c.br || 0, con: c.ct || 0, sat: c.sat || 0, temp: c.warm || 0 }, fo: c.fo || 0, tr: { t: c.fi ? 'preto' : 'corte', d: Math.max(.2, c.fi || .6) } })),
-      audio: (o.music || []).map(m => ({ ...m, duck: true })), texts: [] }; let s = 0; o.clips.forEach(c => { if (c.txt) j.texts.push({ id: 't' + (nid++), start: s, dur: Math.min(4, (c.out - c.in) / c.speed), text: c.txt, font: 'elegante', size: 100, pos: 'baixo', color: '#f2ebdd', anim: 'fade' }); s += (c.out - c.in) / c.speed; }); } } catch (_) {}
   if (j && j.clips && j.clips.length) { load(j); $('emptyNote').textContent = `Sua edição está guardada (${j.clips.length} cenas). Abra os mesmos clipes para continuar.`; }
   try { initGL(); } catch (e) { G = null; console.warn(e); }
   try { ['italic 40px Cardo', '600 40px Inter', '40px "Great Vibes"'].forEach(f => document.fonts.load(f).then(() => { dirty = true; })); } catch (_) {}
